@@ -40,6 +40,9 @@ async function saveStamped(request, response) {
 
 // Fetch event: network-first for HTML/CSS/JS/JSON, cache-first for everything else
 self.addEventListener('fetch', (event) => {
+  // The version check asks for 'no-store': let it go straight to the network
+  if (event.request.cache === 'no-store') return;
+
   const url = new URL(event.request.url);
 
   // Network-first for HTML, CSS, JS, JSON (always check for updates first)
@@ -48,7 +51,7 @@ self.addEventListener('fetch', (event) => {
       url.pathname.endsWith('.css') ||
       url.pathname.endsWith('.json')) {
     event.respondWith(
-      fetch(event.request)
+      fetch(event.request, { cache: 'no-cache' }) // revalidate; don't reuse the browser's copy
         .then((response) => {
           // Don't cache error responses
           if (!response || response.status !== 200 || response.type === 'error') {

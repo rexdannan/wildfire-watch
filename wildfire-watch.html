@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.7 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.5.8 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -245,10 +245,18 @@
   footer a:hover{color:var(--paper);}
   footer a:focus-visible{outline:2px solid var(--focus);outline-offset:2px;}
   .hidden{display:none;}
+  .updatebanner{position:sticky;top:0;z-index:9000;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--high);color:#1c1b19;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-weight:600;font-size:14px;}
+  .updatebanner.hidden{display:none;}
+  .updatebanner button{background:#1c1b19;color:#fff;border:none;border-radius:6px;padding:9px 16px;min-height:40px;font-weight:600;cursor:pointer;}
 </style>
 </head>
 <body>
 <div class="wrap">
+
+  <div id="updateBanner" class="updatebanner hidden" role="status">
+    <span id="updateText"></span>
+    <button id="btnUpdateApp">Tap to reload</button>
+  </div>
 
   <header class="top">
     <div class="toprow">
@@ -1291,7 +1299,49 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.7';
+const APP_VERSION = '0.5.8';
+
+// ---- Self-update: detect a newer published version ----
+// Every release MUST change APP_VERSION above, or open apps won't notice it.
+const UPDATE_CHECK_MS = 5*60*1000;
+
+// True if a reload would wipe something the user has entered
+function hasUnsavedInput(){
+  const ticked = document.querySelector('#hardTriggers input:checked, #softTriggers input:checked');
+  const typed = ['fireCity','fireState','fireLat','fireLon'].some(id=>document.getElementById(id).value);
+  const moved = !document.getElementById('locFields').classList.contains('hidden')
+    || state.lat !== 40.6935 || state.lon !== -111.4805;
+  return !!ticked || typed || moved;
+}
+function reloadApp(){
+  try{ sessionStorage.setItem('ww:tab', document.querySelector('.tabbtn.active').dataset.tab); }catch(e){}
+  location.reload();
+}
+async function checkForUpdate(returning){
+  try{
+    const r = await fetch(`wildfire-watch.html?check=${Date.now()}`, { cache:'no-store' });
+    if(!r.ok) return;
+    const latest = ((await r.text()).match(/const APP_VERSION = '([^']+)'/) || [])[1];
+    if(!latest || latest === APP_VERSION) return;
+    // Reload by itself only when coming back to the app, with nothing to lose,
+    // and only once per version so a stale server copy can't cause a loop.
+    if(returning && !hasUnsavedInput() && sessionStorage.getItem('ww:autoReloaded') !== latest){
+      sessionStorage.setItem('ww:autoReloaded', latest);
+      reloadApp();
+      return;
+    }
+    document.getElementById('updateText').textContent = `Update available (version ${latest}).`;
+    document.getElementById('updateBanner').classList.remove('hidden');
+  }catch(e){ /* offline; try again later */ }
+}
+document.getElementById('btnUpdateApp').addEventListener('click', reloadApp);
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) checkForUpdate(true); });
+setInterval(()=>checkForUpdate(false), UPDATE_CHECK_MS);
+try{
+  const tab = sessionStorage.getItem('ww:tab');
+  if(tab){ document.querySelector(`.tabbtn[data-tab="${tab}"]`).click(); sessionStorage.removeItem('ww:tab'); }
+}catch(e){}
+checkForUpdate(false);
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
 </script>
 </body>
