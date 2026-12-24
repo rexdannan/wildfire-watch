@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.5 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.5.7 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -109,7 +109,7 @@
 
   <div class="panel">
     <h2>Test Your Alert Setup</h2>
-    <p style="font-size:13px;color:var(--ash);margin-top:0;">Wildfire Watch notifies you on this device when a new NWS alert comes in for your location — nothing is sent through a server, and nothing about you is stored anywhere but this browser. Use the button below to confirm notifications actually reach this device before you need them for real.</p>
+    <p style="font-size:13px;color:var(--ash);margin-top:0;"><strong>Do not rely on Wildfire Watch to warn you.</strong> It can only notify you while it is open and running, and phones often pause apps in the background. Your primary warnings should be Summit County Alert, Watch Duty and your phone's emergency alerts (set up below). Treat this app's notifications as an extra. Your settings are saved only in this browser. Use the button below to confirm notifications actually reach this device before you need them for real.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
       <button id="btnEnableAlertsPrep" class="loc-toggle">🔔 Enable Alerts</button>
       <button id="btnTestAlert" class="loc-toggle" style="background:var(--action);border-color:var(--action);color:#fff;">Send Test Alert</button>
@@ -229,6 +229,14 @@
 </div>
 
 <script>
+// Persist settings in this browser. Fills window.storage, which normal browsers don't provide.
+if(!window.storage){
+  window.storage = {
+    async get(key){ const v = localStorage.getItem('ww:'+key); return v === null ? null : { value: v }; },
+    async set(key, value){ localStorage.setItem('ww:'+key, value); },
+    async delete(key){ localStorage.removeItem('ww:'+key); }
+  };
+}
 const READINESS_KEY = 'readinessChecklist';
 async function saveReadinessState(){
   try{
@@ -335,7 +343,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.5';
+const APP_VERSION = '0.5.7';
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
 </script>
 </body>

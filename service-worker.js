@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wildfire-watch-v1';
+const CACHE_NAME = 'wildfire-watch-v2';
 const ASSETS_TO_CACHE = [
   '/wildfire-watch/wildfire-watch.html',
   '/wildfire-watch/manifest.json'
@@ -29,6 +29,14 @@ self.addEventListener('activate', (event) => {
   );
   self.clients.claim();
 });
+
+async function saveStamped(request, response) {
+  const headers = new Headers(response.headers);
+  headers.set('x-ww-fetched-at', String(Date.now()));
+  const body = await response.blob();
+  const cache = await caches.open(CACHE_NAME);
+  await cache.put(request, new Response(body, { status: response.status, headers }));
+}
 
 // Fetch event: network-first for HTML/CSS/JS/JSON, cache-first for everything else
 self.addEventListener('fetch', (event) => {
@@ -78,17 +86,19 @@ self.addEventListener('fetch', (event) => {
           if (!response || response.status !== 200 || response.type === 'error') {
             return response;
           }
-          // Cache successful responses
-          const responseToCache = response.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
+          // Cache a copy stamped with the time it was fetched
+          event.waitUntil(saveStamped(event.request, response.clone()));
           return response;
         })
         .catch(() => {
-          // If network fails, try cache
+          // If network fails, serve the saved copy, marked so the page can say so
           return caches.match(event.request).then((response) => {
-            return response || new Response('Offline — cached data unavailable', {
+            if (response) {
+              const headers = new Headers(response.headers);
+              headers.set('x-ww-from-cache', '1');
+              return new Response(response.body, { status: response.status, headers });
+            }
+            return new Response('Offline — cached data unavailable', {
               status: 503,
               statusText: 'Service Unavailable'
             });

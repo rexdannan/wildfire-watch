@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.5 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.5.7 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -183,6 +183,7 @@
   .alertitem .exp{color:var(--ash-dim);font-size:12px;font-family:'IBM Plex Mono';margin-top:4px;}
   .empty-ok{color:var(--low);font-size:14px;font-family:'IBM Plex Mono';font-weight:500;}
   .err{color:var(--ash-dim);font-size:13px;}
+  .alertwarn{border:1px solid var(--veryhigh);color:var(--veryhigh);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;}
   
   /* Alerts panel styling — prominent only when alerts are present */
   #alertsPanelBaseline, #alertsPanelActive {
@@ -356,6 +357,10 @@
       </div>
       <div class="desc" id="stageDesc" style="color:var(--ash);font-size:13px;line-height:1.5;margin:8px 0 12px;"></div>
       <div class="checklist" id="stageChecklist"></div>
+      <div class="rainlog">
+        <span class="mono" id="stageSetAt" style="font-size:12px;"></span>
+        <button id="btnStageReset" class="secondary">Reset for a new incident</button>
+      </div>
       <div id="stageNudge" class="caveat" style="display:none;margin-top:12px;border-top:1px solid var(--extreme);color:var(--veryhigh);"></div>
       <div class="caveat" style="margin-top:12px;">This is set by you, not by any feed — official Ready/Set/Go orders for your exact address always take priority over this gauge. It's here to keep everyone in the house aligned on what to do next.</div>
     </div>
@@ -458,7 +463,7 @@
         <div class="card">
           <div class="tag">Alternate route</div>
           <h3>Kearns Blvd / SR-248 → Old Town</h3>
-          <p>Routes toward central Park City rather than away from the basin — useful if Highway 40/I-80 is congested or closed, but confirm it's not moving you toward the fire, not away from it.</p>
+          <p>Routes toward central Park City rather than away from the basin — useful if Highway 40/I-80 is congested or closed, but confirm it's not moving you toward the fire, rather than away from it.</p>
         </div>
       </div>
       <div class="caveat" style="margin-top:12px;">Wind direction matters for route choice too, not just fire location — a route that looks clear on a map can still run you straight through a smoke plume. Check the wind map on the Active Incident tab before you commit.</div>
@@ -499,6 +504,14 @@
 </div>
 
 <script>
+// Persist settings in this browser. Fills window.storage, which normal browsers don't provide.
+if(!window.storage){
+  window.storage = {
+    async get(key){ const v = localStorage.getItem('ww:'+key); return v === null ? null : { value: v }; },
+    async set(key, value){ localStorage.setItem('ww:'+key, value); },
+    async delete(key){ localStorage.removeItem('ww:'+key); }
+  };
+}
 let state = { lat: 40.6935, lon: -111.4805, city: "Park City", stateAbbr: "UT" };
 
 const TAB_IDS = ['baseline','active','evac'];
@@ -555,12 +568,15 @@ const STAGES = [
 
 let stageIdx = 1; // default to "Ready" — sensible baseline once you're watching an active fire
 let stageTicks = {}; // { stageKey: [bool,...] }
+let stageSetAt = null; // ms timestamp of the last stage or checklist change
 
 function stageStorageKey(){ return 'actionStage'; }
 
 async function saveStageState(){
+  stageSetAt = Date.now();
+  renderStageAge();
   try{
-    if(window.storage) await window.storage.set(stageStorageKey(), JSON.stringify({idx:stageIdx, ticks:stageTicks}), false);
+    if(window.storage) await window.storage.set(stageStorageKey(), JSON.stringify({idx:stageIdx, ticks:stageTicks, setAt:stageSetAt}), false);
   }catch(e){ /* not critical */ }
 }
 async function restoreStageState(){
@@ -569,15 +585,26 @@ async function restoreStageState(){
       const res = await window.storage.get(stageStorageKey());
       if(res && res.value){
         const s = JSON.parse(res.value);
-        if(typeof s.idx === 'number') stageIdx = s.idx;
+        if(STAGES[s.idx]) stageIdx = s.idx;
         if(s.ticks) stageTicks = s.ticks;
+        stageSetAt = s.setAt || null;
       }
     }
   }catch(e){ /* nothing saved yet, or storage unavailable */ }
   renderStage();
 }
 
+function renderStageAge(){
+  const el = document.getElementById('stageSetAt');
+  if(!stageSetAt){ el.textContent = 'Not yet set on this device.'; el.style.color = ''; return; }
+  const old = Date.now() - stageSetAt > 24*3600*1000;
+  const when = new Date(stageSetAt).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
+  el.textContent = `${old ? '⚠ More than a day old. ' : ''}Last changed ${when}`;
+  el.style.color = old ? 'var(--veryhigh)' : '';
+}
+
 function renderStage(){
+  renderStageAge();
   const bar = document.getElementById('stageBar');
   bar.innerHTML = '';
   STAGES.forEach((s,i)=>{
@@ -613,6 +640,12 @@ function renderStage(){
   document.getElementById('btnStageForward').disabled = stageIdx===STAGES.length-1;
 }
 
+document.getElementById('btnStageReset').addEventListener('click', async ()=>{
+  if(!confirm('Reset the stage to Ready and clear all stage checkboxes?')) return;
+  stageIdx = 1; stageTicks = {}; stageSetAt = null;
+  try{ await window.storage.delete(stageStorageKey()); }catch(e){ /* not critical */ }
+  renderStage();
+});
 document.getElementById('btnStageBack').addEventListener('click', ()=>{
   if(stageIdx>0){ stageIdx--; saveStageState(); renderStage(); }
 });
@@ -691,14 +724,16 @@ function calculateThreatFromCoordinates(fireLat, fireLon, fireLocationName) {
   let level, color, textColor, text;
   if(diff <= 45){
     level='HIGH'; color='var(--extreme)'; textColor='#fff';
-    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is blowing roughly toward the fire's direction from you — the most dangerous alignment. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
+    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is blowing from the fire roughly toward you — the most dangerous alignment. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
   }else if(diff <= 90){
     level='MODERATE'; color='var(--veryhigh)'; textColor='#1c1200';
-    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is angled partly toward the fire's direction. A wind shift could point the fire your way. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
+    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is blowing partly from the fire toward you. A wind shift could push the fire straight at you. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
   }else{
     level='LOWER'; color='var(--low)'; textColor='#0d1a12';
-    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is currently blowing away from the fire's direction. Don't count on that holding — wind shifts often with afternoon thermals. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
+    text = `Wind (${windMph} mph from ${lastWeather.windDirCompass}) is not currently blowing from the fire toward you. Don't count on that holding — wind shifts often with afternoon thermals. Fire is ${distMiles.toFixed(1)} miles away${fireLocationName ? ` (${fireLocationName})` : ''}.`;
   }
+  
+  if(lastWeather.savedAt) text = `⚠ Using SAVED wind data from ${fmtTime(lastWeather.savedAt)}, not current conditions. ${text}`;
   
   let html = `<div style="background:${color};color:${textColor};padding:10px 12px;border-radius:8px;font-family:'Oswald';text-transform:uppercase;letter-spacing:.03em;margin-bottom:8px;">Wind-Driven Threat: ${level}</div><div style="color:var(--ash);">${text}</div>`;
   
@@ -841,7 +876,7 @@ async function loadFuelFeed(token, stid){
   el.innerHTML = '<span class="mono">connecting…</span>';
   try{
     const url = `https://api.synopticdata.com/v2/stations/latest?stid=${encodeURIComponent(stid)}&token=${encodeURIComponent(token)}`;
-    const data = await fetch(url).then(r=>r.json());
+    const { data, cachedAt } = await fetchLive(url);
     if(!data.STATION || !data.STATION.length){
       el.innerHTML = `<span class="err">No station found for ID "${stid}" — double check it in the station explorer linked below.</span>`;
       return;
@@ -853,7 +888,7 @@ async function loadFuelFeed(token, stid){
       el.innerHTML = `<span class="err">Connected to ${st.NAME || stid}, but it doesn't report fuel moisture or ERC. Pick a different station in the explorer below.</span>`;
       return;
     }
-    let html = `<div style="margin-bottom:6px;">Live from <strong>${st.NAME || stid}</strong> (${st.STID || stid}):</div><div class="metrics">`;
+    let html = `<div style="margin-bottom:6px;">${cachedAt ? `⚠ NOT LIVE — saved ${fmtTime(cachedAt)}, from` : 'Live from'} <strong>${st.NAME || stid}</strong> (${st.STID || stid}):</div><div class="metrics">`;
     keys.forEach(k=>{
       const entry = obs[k];
       let val = '—';
@@ -892,12 +927,20 @@ let manualRainDate = null;   // Date or null — set when someone logs an actual
 let lastWeather = null;      // {tempF, windMph, rh} from the most recent NWS fetch
 let lastModelRainDays = null; // number or null if the Open-Meteo fetch failed
 let lastModelCapped = false;
+let lastModelSaved = false;   // true when rain history came from a saved copy
 
+// Whole calendar days since the logged date
+function loggedRainDays(){
+  const now = new Date(); now.setHours(12,0,0,0);
+  return Math.max(0, Math.round((now - manualRainDate)/86400000));
+}
+// True when the model shows significant rain after the logged date
+function modelIsNewer(){
+  return manualRainDate !== null && lastModelRainDays !== null && !lastModelCapped
+    && lastModelRainDays < loggedRainDays();
+}
 function effectiveRainDays(){
-  if(manualRainDate){
-    const ms = Date.now() - manualRainDate.getTime();
-    return Math.max(0, Math.floor(ms/86400000));
-  }
+  if(manualRainDate && !modelIsNewer()) return loggedRainDays();
   return lastModelRainDays !== null ? lastModelRainDays : 7; // neutral fallback
 }
 
@@ -916,7 +959,7 @@ async function saveManualRain(val){
 
 async function restoreManualRain(){
   manualRainDate = null;
-  document.getElementById('manualRainInput').value = new Date().toISOString().slice(0,10);
+  document.getElementById('manualRainInput').value = new Date().toLocaleDateString('en-CA') /* local YYYY-MM-DD */;
   try{
     if(window.storage){
       const res = await window.storage.get(rainStorageKey());
@@ -931,18 +974,29 @@ async function restoreManualRain(){
 function updateRainDisplay(){
   const el = document.getElementById('mRain');
   const tag = document.getElementById('rainSourceTag');
-  if(manualRainDate){
+  if(manualRainDate && !modelIsNewer()){
     const days = effectiveRainDays();
     el.textContent = days===0 ? 'rained today' : `${days} day${days===1?'':'s'}`;
     tag.textContent = '(logged at home)';
   }else if(lastModelRainDays !== null){
     el.textContent = lastModelCapped ? `${RAIN_LOOKBACK_DAYS}+ days` : (lastModelRainDays===0?'rained today':`${lastModelRainDays} day${lastModelRainDays===1?'':'s'}`);
-    tag.textContent = '(modeled)';
+    tag.textContent = lastModelSaved ? '(saved copy)' : '(modeled)';
+    if(manualRainDate) tag.textContent += ' newer than your log';
   }else{
     el.textContent = 'unavailable';
     tag.textContent = '';
   }
   recomputeScore();
+}
+
+// Fetch JSON, treating HTTP errors as failures. cachedAt is a Date when the
+// service worker had to serve a saved copy (network unreachable), otherwise null.
+async function fetchLive(url){
+  const r = await fetch(url);
+  if(!r.ok) throw new Error(`HTTP ${r.status}`);
+  const fromCache = r.headers.get('x-ww-from-cache') === '1';
+  const stamp = Number(r.headers.get('x-ww-fetched-at'));
+  return { data: await r.json(), cachedAt: fromCache ? new Date(stamp) : null };
 }
 
 function recomputeScore(){
@@ -973,12 +1027,14 @@ document.getElementById('btnClearRain').addEventListener('click', ()=>{
 async function loadRain(){
   try{
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.lat}&longitude=${state.lon}&daily=precipitation_sum&past_days=${RAIN_LOOKBACK_DAYS}&forecast_days=1&timezone=auto`;
-    const data = await fetch(url).then(r=>r.json());
+    const { data, cachedAt } = await fetchLive(url);
+    lastModelSaved = cachedAt !== null;
     const dates = data.daily.time;
     const precip = data.daily.precipitation_sum;
-    const todayIdx = dates.length - 1; // today's running/provisional total, updates through the day
+    const todayIdx = dates.length - 1;
     let daysSince = null;
-    for(let i=todayIdx;i>=0;i--){
+    // Skip today: its total includes rain that is only forecast
+    for(let i=todayIdx-1;i>=0;i--){
       if(precip[i] !== null && precip[i] >= RAIN_THRESHOLD_MM){
         daysSince = todayIdx - i;
         break;
@@ -996,20 +1052,26 @@ async function loadRain(){
 async function loadWeather(){
   const rainPromise = loadRain();
   try{
-    const pt = await fetch(`https://api.weather.gov/points/${state.lat},${state.lon}`).then(r=>r.json());
-    const hourlyUrl = pt.properties.forecastHourly;
-    const hourly = await fetch(hourlyUrl).then(r=>r.json());
-    const period = hourly.properties.periods[0];
+    const pt = await fetchLive(`https://api.weather.gov/points/${state.lat},${state.lon}`);
+    const hourly = await fetchLive(pt.data.properties.forecastHourly);
+    // A saved forecast can be hours old, so pick the period that covers right now.
+    const period = hourly.data.properties.periods.find(p => new Date(p.endTime) > new Date());
+    if(!period) throw new Error('forecast out of date');
+    const savedAt = hourly.cachedAt;
     const tempF = period.temperature;
     const windMph = parseInt((period.windSpeed || '0').split(' ')[0]) || 0;
     const rh = period.relativeHumidity && typeof period.relativeHumidity.value === 'number' ? period.relativeHumidity.value : null;
     const windDirDeg = compassToDeg(period.windDirection);
-    lastWeather = { tempF, windMph, rh, windDirDeg, windDirCompass: period.windDirection };
+    lastWeather = { tempF, windMph, rh, windDirDeg, windDirCompass: period.windDirection, savedAt };
 
     document.getElementById('mWind').textContent = `${windMph} mph ${period.windDirection || ''}`;
     document.getElementById('mTemp').textContent = `${tempF}°F`;
     document.getElementById('mRH').textContent = rh !== null ? `${Math.round(rh)}%` : '—';
-    document.getElementById('updatedAt').textContent = `Updated ${fmtTime(new Date())} · NWS + Open-Meteo`;
+    const updated = document.getElementById('updatedAt');
+    updated.textContent = savedAt
+      ? `⚠ NOT LIVE — saved forecast from ${fmtTime(savedAt)}`
+      : `Updated ${fmtTime(new Date())} · NWS + Open-Meteo`;
+    updated.style.color = savedAt ? 'var(--veryhigh)' : '';
 
     await rainPromise;
     recomputeScore();
@@ -1018,6 +1080,9 @@ async function loadWeather(){
     lastWeather = null;
     document.getElementById('catDesc').textContent = 'Could not load live NWS data (network/CORS). Check forecast directly at weather.gov.';
     document.getElementById('updatedAt').textContent = '';
+    // Don't leave old readings on screen looking current.
+    ['mWind','mTemp','mRH'].forEach(id=>{ document.getElementById(id).textContent = '—'; });
+    document.getElementById('needle').style.transform = 'rotate(-90deg)';
     document.getElementById('catPill').textContent = 'DATA UNAVAILABLE';
     document.getElementById('catPill').style.background = 'var(--ash-dim)';
     document.getElementById('catPill').style.color = '#000';
@@ -1061,16 +1126,35 @@ function renderAlerts(containerId, features){
   });
 }
 
+function showAlertWarning(message){
+  ['alertsBaseline','alertsActive'].forEach(id=>{
+    const div = document.createElement('div');
+    div.className = 'alertwarn';
+    div.innerHTML = `⚠ ${message} Check <a href="https://alerts.weather.gov" target="_blank" style="color:var(--high);">alerts.weather.gov</a> or Summit County Alert.`;
+    document.getElementById(id).prepend(div);
+  });
+}
+
 async function loadAlerts(){
   try{
-    const data = await fetch(`https://api.weather.gov/alerts/active?point=${state.lat},${state.lon}`).then(r=>r.json());
-    renderAlerts('alertsBaseline', data.features);
-    renderAlerts('alertsActive', data.features);
-    checkStageNudge(data.features);
-    await checkForNewAlertsAndNotify(data.features);
+    const { data, cachedAt } = await fetchLive(`https://api.weather.gov/alerts/active?point=${state.lat},${state.lon}`);
+    if(!Array.isArray(data.features)) throw new Error('unexpected alert response');
+    const features = cachedAt
+      ? data.features.filter(f => !(new Date(f.properties.ends || f.properties.expires) < new Date()))
+      : data.features;
+    renderAlerts('alertsBaseline', features);
+    renderAlerts('alertsActive', features);
+    checkStageNudge(features);
+    if(cachedAt){
+      // Never show a saved "no alerts" as an all-clear.
+      document.querySelectorAll('#alertsBaseline .empty-ok, #alertsActive .empty-ok').forEach(e=>e.remove());
+      showAlertWarning(`Can't reach NWS. Showing alerts saved ${fmtTime(cachedAt)}; newer alerts may be missing. This is not an all-clear.`);
+    }else{
+      await checkForNewAlertsAndNotify(features);
+    }
   }catch(e){
-    document.getElementById('alertsBaseline').innerHTML = '<div class="err">Could not load live alerts — check <a href="https://alerts.weather.gov" target="_blank" style="color:var(--high);">alerts.weather.gov</a> directly.</div>';
-    document.getElementById('alertsActive').innerHTML = document.getElementById('alertsBaseline').innerHTML;
+    ['alertsBaseline','alertsActive'].forEach(id=>{ document.getElementById(id).innerHTML = ''; });
+    showAlertWarning("Could not load live alerts. This is not an all-clear.");
   }
 }
 
@@ -1207,7 +1291,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.5';
+const APP_VERSION = '0.5.7';
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
 </script>
 </body>
