@@ -777,9 +777,12 @@ function evalWindThreat(){
   const fireLat = parseFloat(document.getElementById('fireLat').value);
   const fireLon = parseFloat(document.getElementById('fireLon').value);
   
+  // Coordinates the app filled in from an earlier lookup don't count as user input
+  const autoFilled = `${document.getElementById('fireLat').value},${document.getElementById('fireLon').value}` === lookupCoords;
+
   // Check if user provided city/state or coordinates
   const hasCityState = fireCity && fireState;
-  const hasCoords = !isNaN(fireLat) && !isNaN(fireLon);
+  const hasCoords = !isNaN(fireLat) && !isNaN(fireLon) && !(autoFilled && (fireCity || fireState));
   
   if(!hasCityState && !hasCoords){
     el.innerHTML = '<span class="err">Enter either city/state OR latitude/longitude for the fire location.</span>';
@@ -804,6 +807,7 @@ function evalWindThreat(){
         // Update coordinate fields with geocoded values
         document.getElementById('fireLat').value = fireLocation.lat.toFixed(4);
         document.getElementById('fireLon').value = fireLocation.lon.toFixed(4);
+        lookupCoords = `${fireLocation.lat.toFixed(4)},${fireLocation.lon.toFixed(4)}`;
         calculateThreatFromCoordinates(fireLocation.lat, fireLocation.lon, `${fireLocation.name}, ${fireLocation.state}`);
       })
       .catch(error => {
@@ -931,6 +935,7 @@ document.getElementById('btnClearFuel').addEventListener('click', ()=>{
 const RAIN_THRESHOLD_MM = 2.5; // ~0.1in — our definition of "significant" daily rainfall
 const RAIN_LOOKBACK_DAYS = 16;
 
+let lookupCoords = '';         // "lat,lon" the city lookup filled in, not typed by the user
 let touched = false;           // true once the user interacts with this page load
 let manualRainDate = null;   // Date or null — set when someone logs an actual observed rain day
 let lastWeather = null;      // {tempF, windMph, rh} from the most recent NWS fetch
@@ -1298,6 +1303,7 @@ function saveResume(){
       // After a long absence, old trigger answers must not look current
       triggers: awayTooLong ? [] : Array.from(document.querySelectorAll(TRIGGERS), i=>i.checked),
       locOpen: !document.getElementById('locFields').classList.contains('hidden'),
+      lookupCoords,
       threat: !!document.getElementById('windThreatResult').textContent,
       tab: document.querySelector('.tabbtn.active').dataset.tab,
       // The banner won't be there after reload, so leave its height out
@@ -1317,6 +1323,7 @@ try{
 // Location must be set before the first data load
 if(resume){
   state = resume.place;
+  lookupCoords = resume.lookupCoords || '';
   document.getElementById('locStatus').textContent =
     (state.lat === 40.6935 && state.lon === -111.4805)
       ? document.getElementById('locStatus').textContent
