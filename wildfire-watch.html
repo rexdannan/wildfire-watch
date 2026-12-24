@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.7 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.5.9 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -245,10 +245,18 @@
   footer a:hover{color:var(--paper);}
   footer a:focus-visible{outline:2px solid var(--focus);outline-offset:2px;}
   .hidden{display:none;}
+  .updatebanner{position:sticky;top:0;z-index:9000;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;background:var(--high);color:#1c1b19;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-weight:600;font-size:14px;}
+  .updatebanner.hidden{display:none;}
+  .updatebanner button{background:#1c1b19;color:#fff;border:none;border-radius:6px;padding:9px 16px;min-height:40px;font-weight:600;cursor:pointer;}
 </style>
 </head>
 <body>
 <div class="wrap">
+
+  <div id="updateBanner" class="updatebanner hidden" role="status">
+    <span id="updateText"></span>
+    <button id="btnUpdateApp">Tap to reload</button>
+  </div>
 
   <header class="top">
     <div class="toprow">
@@ -769,9 +777,12 @@ function evalWindThreat(){
   const fireLat = parseFloat(document.getElementById('fireLat').value);
   const fireLon = parseFloat(document.getElementById('fireLon').value);
   
+  // Coordinates the app filled in from an earlier lookup don't count as user input
+  const autoFilled = `${document.getElementById('fireLat').value},${document.getElementById('fireLon').value}` === lookupCoords;
+
   // Check if user provided city/state or coordinates
   const hasCityState = fireCity && fireState;
-  const hasCoords = !isNaN(fireLat) && !isNaN(fireLon);
+  const hasCoords = !isNaN(fireLat) && !isNaN(fireLon) && !(autoFilled && (fireCity || fireState));
   
   if(!hasCityState && !hasCoords){
     el.innerHTML = '<span class="err">Enter either city/state OR latitude/longitude for the fire location.</span>';
@@ -796,6 +807,7 @@ function evalWindThreat(){
         // Update coordinate fields with geocoded values
         document.getElementById('fireLat').value = fireLocation.lat.toFixed(4);
         document.getElementById('fireLon').value = fireLocation.lon.toFixed(4);
+        lookupCoords = `${fireLocation.lat.toFixed(4)},${fireLocation.lon.toFixed(4)}`;
         calculateThreatFromCoordinates(fireLocation.lat, fireLocation.lon, `${fireLocation.name}, ${fireLocation.state}`);
       })
       .catch(error => {
@@ -923,6 +935,8 @@ document.getElementById('btnClearFuel').addEventListener('click', ()=>{
 const RAIN_THRESHOLD_MM = 2.5; // ~0.1in — our definition of "significant" daily rainfall
 const RAIN_LOOKBACK_DAYS = 16;
 
+let lookupCoords = '';         // "lat,lon" the city lookup filled in, not typed by the user
+let touched = false;           // true once the user interacts with this page load
 let manualRainDate = null;   // Date or null — set when someone logs an actual observed rain day
 let lastWeather = null;      // {tempF, windMph, rh} from the most recent NWS fetch
 let lastModelRainDays = null; // number or null if the Open-Meteo fetch failed
@@ -1274,8 +1288,76 @@ document.addEventListener('keydown', (e)=>{
 });
 
 function loadAll(){ loadWeather(); loadAlerts(); reloadAirNowWidget(); }
-(async ()=>{ await restoreManualRain(); loadAll(); })();
-restoreFuelConfig();
+// ---- Carry what's on screen across an update reload ----
+const RESUME_KEY = 'ww:resume';
+const RESUME_FIELDS = ['inCity','inState','inLat','inLon','fireCity','fireState','fireLat','fireLon','synToken','synStation','manualRainInput'];
+const TRIGGERS = '#hardTriggers input, #softTriggers input';
+let hiddenSince = null, awayTooLong = false;
+
+function saveResume(){
+  try{
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({
+      at: Date.now(),
+      place: state,
+      fields: Object.fromEntries(RESUME_FIELDS.map(id=>[id, document.getElementById(id).value])),
+      // After a long absence, old trigger answers must not look current
+      triggers: awayTooLong ? [] : Array.from(document.querySelectorAll(TRIGGERS), i=>i.checked),
+      locOpen: !document.getElementById('locFields').classList.contains('hidden'),
+      lookupCoords,
+      threat: !!document.getElementById('windThreatResult').textContent,
+      tab: document.querySelector('.tabbtn.active').dataset.tab,
+      // The banner won't be there after reload, so leave its height out
+      scrollY: Math.max(0, window.scrollY - (document.getElementById('updateBanner').offsetHeight
+        ? document.getElementById('updateBanner').offsetHeight + 12 : 0))
+    }));
+  }catch(e){ /* reload still works, inputs just aren't carried over */ }
+}
+// Read once; anything older than 2 minutes isn't from this update reload
+let resume = null;
+try{
+  const saved = JSON.parse(sessionStorage.getItem(RESUME_KEY));
+  sessionStorage.removeItem(RESUME_KEY);
+  if(saved && Date.now() - saved.at < 2*60*1000) resume = saved;
+}catch(e){}
+
+// Location must be set before the first data load
+if(resume){
+  state = resume.place;
+  lookupCoords = resume.lookupCoords || '';
+  document.getElementById('locStatus').textContent =
+    (state.lat === 40.6935 && state.lon === -111.4805)
+      ? document.getElementById('locStatus').textContent
+      : `watching ${state.city}, ${state.stateAbbr}`;
+  document.getElementById('windyWidget').src = document.getElementById('windyWidget').src
+    .replace(/lat=[^&]*/, `lat=${state.lat}`).replace(/lon=[^&]*/, `lon=${state.lon}`);
+}
+
+async function restoreResume(){
+  if(!resume) return;
+  RESUME_FIELDS.forEach(id=>{ document.getElementById(id).value = resume.fields[id]; });
+  document.querySelectorAll(TRIGGERS).forEach((box,i)=>{ box.checked = !!resume.triggers[i]; });
+  evalTriggers();
+  if(resume.locOpen) document.getElementById('btnLocToggle').click();
+  document.querySelector(`.tabbtn[data-tab="${resume.tab}"]`).click();
+  window.scrollTo(0, resume.scrollY);
+}
+
+(async ()=>{
+  await restoreManualRain();
+  await restoreFuelConfig();
+  await restoreResume();
+  await loadWeather();
+  loadAlerts();
+  reloadAirNowWidget();
+  if(resume){
+    // Recalculate the threat with current wind, then settle the scroll position
+    if(resume.threat){
+      const lat = parseFloat(resume.fields.fireLat), lon = parseFloat(resume.fields.fireLon);
+      if(!isNaN(lat) && !isNaN(lon)) calculateThreatFromCoordinates(lat, lon, null);
+    }
+    if(!touched) window.scrollTo(0, resume.scrollY);
+  }
+})();
 restoreStageState();
 updateWatchDutyLink();
 setInterval(()=>{ loadWeather(); reloadAirNowWidget(); }, 10*60*1000); // weather/AQI refresh every 10 minutes
@@ -1291,7 +1373,64 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.7';
+const APP_VERSION = '0.5.9';
+
+// ---- Self-update: detect a newer published version ----
+// Every release MUST change APP_VERSION above, or open apps won't notice it.
+const UPDATE_CHECK_MS = 5*60*1000;
+const IDLE_BEFORE_RELOAD_MS = 60*1000;
+let pendingVersion = null;
+let lastActivity = Date.now();
+
+['pointerdown','keydown','input','scroll','touchstart','touchmove','wheel'].forEach(type=>{
+  document.addEventListener(type, ()=>{ lastActivity = Date.now(); if(type !== 'scroll') touched = true; }, { passive:true, capture:true });
+});
+// Taps inside the embedded map only show up as the page losing focus
+window.addEventListener('blur', ()=>{ lastActivity = Date.now(); });
+
+function reloadApp(){
+  saveResume();
+  location.reload();
+}
+// Automatic reloads happen once per version, so a stale server copy can't loop
+function autoReload(){
+  if(!pendingVersion || document.hidden || !navigator.onLine) return;
+  try{
+    if(sessionStorage.getItem('ww:autoReloaded') === pendingVersion) return;
+    sessionStorage.setItem('ww:autoReloaded', pendingVersion);
+  }catch(e){ return; }
+  reloadApp();
+}
+async function checkForUpdate(returning){
+  try{
+    const r = await fetch(`wildfire-watch.html?check=${Date.now()}`, { cache:'no-store' });
+    if(!r.ok) return;
+    const latest = ((await r.text()).match(/const APP_VERSION = '([^']+)'/) || [])[1];
+    if(!latest || latest === APP_VERSION) return;
+    pendingVersion = latest;
+    document.getElementById('updateText').textContent =
+      `Update available (version ${latest}). Reloads when you pause; your entries are kept.`;
+    document.getElementById('updateBanner').classList.remove('hidden');
+    if(returning) autoReload();
+  }catch(e){ /* offline; try again later */ }
+}
+setInterval(()=>{
+  const mapOpen = !document.getElementById('windFullscreenOverlay').classList.contains('hidden');
+  if(!mapOpen && Date.now() - lastActivity >= IDLE_BEFORE_RELOAD_MS) autoReload();
+}, 5000);
+document.getElementById('btnUpdateApp').addEventListener('click', reloadApp);
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden){ hiddenSince = Date.now(); return; }
+  awayTooLong = hiddenSince !== null && Date.now() - hiddenSince > 30*60*1000;
+  if(awayTooLong){
+    document.querySelectorAll(TRIGGERS).forEach(box=>{ box.checked = false; });
+    evalTriggers();
+  }
+  lastActivity = Date.now();
+  checkForUpdate(true);
+});
+setInterval(()=>checkForUpdate(false), UPDATE_CHECK_MS);
+checkForUpdate(false);
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
 </script>
 </body>

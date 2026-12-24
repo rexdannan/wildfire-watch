@@ -1,5 +1,14 @@
 # Wildfire Watch
 
+**Version 0.5.9**
+- Entries, location, tab and scroll position survive an update reload
+- Updates install after 60 seconds without activity, or on return to the app
+- Trigger boxes clear after 30 minutes away
+
+**Version 0.5.8**
+- Open apps check for a new version every 5 minutes and on return, then offer a reload
+- Page reloads now confirm with the server instead of reusing the browser's copy
+
 **Version 0.5.7**
 - Checklists, stage, rain log and station settings are now saved in the browser
 - Stage shows when it was last changed and can be reset
