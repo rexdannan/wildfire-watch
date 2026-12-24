@@ -1,5 +1,16 @@
 # Wildfire Watch
 
+**Version 0.5.7**
+- Checklists, stage, rain log and station settings are now saved in the browser
+- Stage shows when it was last changed and can be reset
+- A newer modeled storm replaces an older logged rain date; forecast rain is no longer counted
+- Prep Guide states that the app's notifications are not a primary warning
+
+**Version 0.5.6**
+- A failed alert check no longer displays as "no active alerts"
+- Saved (offline) alerts, weather and fuel data are now labeled as not live
+- Corrected the wording of the wind-driven threat results
+
 **Version 0.5.5**
 - Moved pre-requisite checklists and information resources to their own Prep Guide page
 - Added functionality to allow local device alerting without a central server or users' personal information
