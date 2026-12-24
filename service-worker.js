@@ -1,7 +1,10 @@
-const CACHE_NAME = 'wildfire-watch-v2';
+// Live and beta share a web address, so each keeps its own cache
+const IS_BETA = self.registration.scope.endsWith('/beta/');
+const CACHE_PREFIX = IS_BETA ? 'wildfire-watch-beta-v' : 'wildfire-watch-v';
+const CACHE_NAME = CACHE_PREFIX + '3';
 const ASSETS_TO_CACHE = [
-  '/wildfire-watch/wildfire-watch.html',
-  '/wildfire-watch/manifest.json'
+  './wildfire-watch.html',
+  './manifest.json'
 ];
 
 // Install event: cache static assets
@@ -20,7 +23,7 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName.startsWith(CACHE_PREFIX) && cacheName !== CACHE_NAME) {
             return caches.delete(cacheName);
           }
         })
@@ -29,6 +32,11 @@ self.addEventListener('activate', (event) => {
   );
   self.clients.claim();
 });
+
+// Look only in this channel's cache
+function matchOwn(request) {
+  return caches.open(CACHE_NAME).then((cache) => cache.match(request));
+}
 
 async function saveStamped(request, response) {
   const headers = new Headers(response.headers);
@@ -44,6 +52,9 @@ self.addEventListener('fetch', (event) => {
   if (event.request.cache === 'no-store') return;
 
   const url = new URL(event.request.url);
+
+  // The live worker's scope includes /beta/; leave those pages alone
+  if (!IS_BETA && url.href.startsWith(self.registration.scope + 'beta/')) return;
 
   // Network-first for HTML, CSS, JS, JSON (always check for updates first)
   if (url.pathname.endsWith('.html') || 
@@ -66,7 +77,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => {
           // If network fails, fall back to cache
-          return caches.match(event.request).then((response) => {
+          return matchOwn(event.request).then((response) => {
             return response || new Response('Offline — cached HTML unavailable', {
               status: 503,
               statusText: 'Service Unavailable'
@@ -95,7 +106,7 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => {
           // If network fails, serve the saved copy, marked so the page can say so
-          return caches.match(event.request).then((response) => {
+          return matchOwn(event.request).then((response) => {
             if (response) {
               const headers = new Headers(response.headers);
               headers.set('x-ww-from-cache', '1');
@@ -112,7 +123,7 @@ self.addEventListener('fetch', (event) => {
   // Cache-first for everything else (images, fonts, external resources)
   else {
     event.respondWith(
-      caches.match(event.request).then((response) => {
+      matchOwn(event.request).then((response) => {
         return response || fetch(event.request).catch(() => {
           return new Response('Offline', { status: 503 });
         });

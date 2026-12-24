@@ -1,5 +1,16 @@
 # Wildfire Watch
 
+**Version 0.6.0**
+- Added a beta page at `/beta/`, published from the `beta` branch
+
+## Releasing
+
+1. Commit changes to the `beta` branch and change `APP_VERSION`.
+2. Test at `/wildfire-watch/beta/`.
+3. Promote: open a pull request from `beta` to `main` and merge it.
+
+GitHub Pages must be set to deploy from **GitHub Actions**, and the `github-pages` environment must allow both `main` and `beta`.
+
 **Version 0.5.9**
 - Entries, location, tab and scroll position survive an update reload
 - Updates install after 60 seconds without activity, or on return to the app

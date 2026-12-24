@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.9 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.6.0 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -512,12 +512,22 @@
 </div>
 
 <script>
+// The beta page is served from /beta/ and keeps its saved data separate from live
+const IS_BETA = location.pathname.includes('/beta/');
+const NS = IS_BETA ? 'wwbeta:' : 'ww:';
+if(IS_BETA){
+  document.title = 'BETA — ' + document.title;
+  const bar = document.createElement('div');
+  bar.textContent = 'BETA TEST VERSION — do not rely on this page. Use the live app.';
+  bar.style.cssText = 'background:#7c5cd6;color:#fff;text-align:center;font:700 14px sans-serif;padding:10px;';
+  document.body.prepend(bar);
+}
 // Persist settings in this browser. Fills window.storage, which normal browsers don't provide.
 if(!window.storage){
   window.storage = {
-    async get(key){ const v = localStorage.getItem('ww:'+key); return v === null ? null : { value: v }; },
-    async set(key, value){ localStorage.setItem('ww:'+key, value); },
-    async delete(key){ localStorage.removeItem('ww:'+key); }
+    async get(key){ const v = localStorage.getItem(NS+key); return v === null ? null : { value: v }; },
+    async set(key, value){ localStorage.setItem(NS+key, value); },
+    async delete(key){ localStorage.removeItem(NS+key); }
   };
 }
 let state = { lat: 40.6935, lon: -111.4805, city: "Park City", stateAbbr: "UT" };
@@ -1289,7 +1299,7 @@ document.addEventListener('keydown', (e)=>{
 
 function loadAll(){ loadWeather(); loadAlerts(); reloadAirNowWidget(); }
 // ---- Carry what's on screen across an update reload ----
-const RESUME_KEY = 'ww:resume';
+const RESUME_KEY = NS+'resume';
 const RESUME_FIELDS = ['inCity','inState','inLat','inLon','fireCity','fireState','fireLat','fireLon','synToken','synStation','manualRainInput'];
 const TRIGGERS = '#hardTriggers input, #softTriggers input';
 let hiddenSince = null, awayTooLong = false;
@@ -1373,7 +1383,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.9';
+const APP_VERSION = '0.6.0';
 
 // ---- Self-update: detect a newer published version ----
 // Every release MUST change APP_VERSION above, or open apps won't notice it.
@@ -1396,8 +1406,8 @@ function reloadApp(){
 function autoReload(){
   if(!pendingVersion || document.hidden || !navigator.onLine) return;
   try{
-    if(sessionStorage.getItem('ww:autoReloaded') === pendingVersion) return;
-    sessionStorage.setItem('ww:autoReloaded', pendingVersion);
+    if(sessionStorage.getItem(NS+'autoReloaded') === pendingVersion) return;
+    sessionStorage.setItem(NS+'autoReloaded', pendingVersion);
   }catch(e){ return; }
   reloadApp();
 }
