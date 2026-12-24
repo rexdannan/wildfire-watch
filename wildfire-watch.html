@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.5.8 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.5.9 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -931,6 +931,7 @@ document.getElementById('btnClearFuel').addEventListener('click', ()=>{
 const RAIN_THRESHOLD_MM = 2.5; // ~0.1in — our definition of "significant" daily rainfall
 const RAIN_LOOKBACK_DAYS = 16;
 
+let touched = false;           // true once the user interacts with this page load
 let manualRainDate = null;   // Date or null — set when someone logs an actual observed rain day
 let lastWeather = null;      // {tempF, windMph, rh} from the most recent NWS fetch
 let lastModelRainDays = null; // number or null if the Open-Meteo fetch failed
@@ -1282,8 +1283,74 @@ document.addEventListener('keydown', (e)=>{
 });
 
 function loadAll(){ loadWeather(); loadAlerts(); reloadAirNowWidget(); }
-(async ()=>{ await restoreManualRain(); loadAll(); })();
-restoreFuelConfig();
+// ---- Carry what's on screen across an update reload ----
+const RESUME_KEY = 'ww:resume';
+const RESUME_FIELDS = ['inCity','inState','inLat','inLon','fireCity','fireState','fireLat','fireLon','synToken','synStation','manualRainInput'];
+const TRIGGERS = '#hardTriggers input, #softTriggers input';
+let hiddenSince = null, awayTooLong = false;
+
+function saveResume(){
+  try{
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({
+      at: Date.now(),
+      place: state,
+      fields: Object.fromEntries(RESUME_FIELDS.map(id=>[id, document.getElementById(id).value])),
+      // After a long absence, old trigger answers must not look current
+      triggers: awayTooLong ? [] : Array.from(document.querySelectorAll(TRIGGERS), i=>i.checked),
+      locOpen: !document.getElementById('locFields').classList.contains('hidden'),
+      threat: !!document.getElementById('windThreatResult').textContent,
+      tab: document.querySelector('.tabbtn.active').dataset.tab,
+      // The banner won't be there after reload, so leave its height out
+      scrollY: Math.max(0, window.scrollY - (document.getElementById('updateBanner').offsetHeight
+        ? document.getElementById('updateBanner').offsetHeight + 12 : 0))
+    }));
+  }catch(e){ /* reload still works, inputs just aren't carried over */ }
+}
+// Read once; anything older than 2 minutes isn't from this update reload
+let resume = null;
+try{
+  const saved = JSON.parse(sessionStorage.getItem(RESUME_KEY));
+  sessionStorage.removeItem(RESUME_KEY);
+  if(saved && Date.now() - saved.at < 2*60*1000) resume = saved;
+}catch(e){}
+
+// Location must be set before the first data load
+if(resume){
+  state = resume.place;
+  document.getElementById('locStatus').textContent =
+    (state.lat === 40.6935 && state.lon === -111.4805)
+      ? document.getElementById('locStatus').textContent
+      : `watching ${state.city}, ${state.stateAbbr}`;
+  document.getElementById('windyWidget').src = document.getElementById('windyWidget').src
+    .replace(/lat=[^&]*/, `lat=${state.lat}`).replace(/lon=[^&]*/, `lon=${state.lon}`);
+}
+
+async function restoreResume(){
+  if(!resume) return;
+  RESUME_FIELDS.forEach(id=>{ document.getElementById(id).value = resume.fields[id]; });
+  document.querySelectorAll(TRIGGERS).forEach((box,i)=>{ box.checked = !!resume.triggers[i]; });
+  evalTriggers();
+  if(resume.locOpen) document.getElementById('btnLocToggle').click();
+  document.querySelector(`.tabbtn[data-tab="${resume.tab}"]`).click();
+  window.scrollTo(0, resume.scrollY);
+}
+
+(async ()=>{
+  await restoreManualRain();
+  await restoreFuelConfig();
+  await restoreResume();
+  await loadWeather();
+  loadAlerts();
+  reloadAirNowWidget();
+  if(resume){
+    // Recalculate the threat with current wind, then settle the scroll position
+    if(resume.threat){
+      const lat = parseFloat(resume.fields.fireLat), lon = parseFloat(resume.fields.fireLon);
+      if(!isNaN(lat) && !isNaN(lon)) calculateThreatFromCoordinates(lat, lon, null);
+    }
+    if(!touched) window.scrollTo(0, resume.scrollY);
+  }
+})();
 restoreStageState();
 updateWatchDutyLink();
 setInterval(()=>{ loadWeather(); reloadAirNowWidget(); }, 10*60*1000); // weather/AQI refresh every 10 minutes
@@ -1299,23 +1366,33 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.5.8';
+const APP_VERSION = '0.5.9';
 
 // ---- Self-update: detect a newer published version ----
 // Every release MUST change APP_VERSION above, or open apps won't notice it.
 const UPDATE_CHECK_MS = 5*60*1000;
+const IDLE_BEFORE_RELOAD_MS = 60*1000;
+let pendingVersion = null;
+let lastActivity = Date.now();
 
-// True if a reload would wipe something the user has entered
-function hasUnsavedInput(){
-  const ticked = document.querySelector('#hardTriggers input:checked, #softTriggers input:checked');
-  const typed = ['fireCity','fireState','fireLat','fireLon'].some(id=>document.getElementById(id).value);
-  const moved = !document.getElementById('locFields').classList.contains('hidden')
-    || state.lat !== 40.6935 || state.lon !== -111.4805;
-  return !!ticked || typed || moved;
-}
+['pointerdown','keydown','input','scroll','touchstart','touchmove','wheel'].forEach(type=>{
+  document.addEventListener(type, ()=>{ lastActivity = Date.now(); touched = true; }, { passive:true, capture:true });
+});
+// Taps inside the embedded map only show up as the page losing focus
+window.addEventListener('blur', ()=>{ lastActivity = Date.now(); });
+
 function reloadApp(){
-  try{ sessionStorage.setItem('ww:tab', document.querySelector('.tabbtn.active').dataset.tab); }catch(e){}
+  saveResume();
   location.reload();
+}
+// Automatic reloads happen once per version, so a stale server copy can't loop
+function autoReload(){
+  if(!pendingVersion || document.hidden || !navigator.onLine) return;
+  try{
+    if(sessionStorage.getItem('ww:autoReloaded') === pendingVersion) return;
+    sessionStorage.setItem('ww:autoReloaded', pendingVersion);
+  }catch(e){ return; }
+  reloadApp();
 }
 async function checkForUpdate(returning){
   try{
@@ -1323,24 +1400,29 @@ async function checkForUpdate(returning){
     if(!r.ok) return;
     const latest = ((await r.text()).match(/const APP_VERSION = '([^']+)'/) || [])[1];
     if(!latest || latest === APP_VERSION) return;
-    // Reload by itself only when coming back to the app, with nothing to lose,
-    // and only once per version so a stale server copy can't cause a loop.
-    if(returning && !hasUnsavedInput() && sessionStorage.getItem('ww:autoReloaded') !== latest){
-      sessionStorage.setItem('ww:autoReloaded', latest);
-      reloadApp();
-      return;
-    }
-    document.getElementById('updateText').textContent = `Update available (version ${latest}).`;
+    pendingVersion = latest;
+    document.getElementById('updateText').textContent =
+      `Update available (version ${latest}). Reloads when you pause; your entries are kept.`;
     document.getElementById('updateBanner').classList.remove('hidden');
+    if(returning) autoReload();
   }catch(e){ /* offline; try again later */ }
 }
+setInterval(()=>{
+  const mapOpen = !document.getElementById('windFullscreenOverlay').classList.contains('hidden');
+  if(!mapOpen && Date.now() - lastActivity >= IDLE_BEFORE_RELOAD_MS) autoReload();
+}, 5000);
 document.getElementById('btnUpdateApp').addEventListener('click', reloadApp);
-document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) checkForUpdate(true); });
+document.addEventListener('visibilitychange', ()=>{
+  if(document.hidden){ hiddenSince = Date.now(); return; }
+  awayTooLong = hiddenSince !== null && Date.now() - hiddenSince > 30*60*1000;
+  if(awayTooLong){
+    document.querySelectorAll(TRIGGERS).forEach(box=>{ box.checked = false; });
+    evalTriggers();
+  }
+  lastActivity = Date.now();
+  checkForUpdate(true);
+});
 setInterval(()=>checkForUpdate(false), UPDATE_CHECK_MS);
-try{
-  const tab = sessionStorage.getItem('ww:tab');
-  if(tab){ document.querySelector(`.tabbtn[data-tab="${tab}"]`).click(); sessionStorage.removeItem('ww:tab'); }
-}catch(e){}
 checkForUpdate(false);
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
 </script>
