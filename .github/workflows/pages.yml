@@ -1,0 +1,40 @@
+name: Publish live and beta
+
+on:
+  push:
+    branches: [main, beta]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main-src
+      - name: Check out beta, if it exists
+        run: |
+          if git -C main-src ls-remote --exit-code --heads origin beta >/dev/null; then
+            git clone --depth 1 --branch beta "https://github.com/${{ github.repository }}" beta-src
+          fi
+      # Always use main's build script, so a beta change can't alter how live is published
+      - run: bash main-src/.github/scripts/build-site.sh main-src beta-src site
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v5
