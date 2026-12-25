@@ -1,5 +1,8 @@
 # Wildfire Watch
 
+**Version 0.7.0**
+- Beta only: an emergency simulator (warnings, wind shift, lost connection)
+
 **Version 0.6.0**
 - Added a beta page at `/beta/`, published from the `beta` branch
 
