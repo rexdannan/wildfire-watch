@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- WILDFIRE WATCH VERSION: 0.6.0 — Update this line every time you publish a new version -->
+<!-- WILDFIRE WATCH VERSION: 0.7.0 — Update this line every time you publish a new version -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -1383,7 +1383,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Display app version (hardcoded in HTML)
-const APP_VERSION = '0.6.0';
+const APP_VERSION = '0.7.0';
 
 // ---- Self-update: detect a newer published version ----
 // Every release MUST change APP_VERSION above, or open apps won't notice it.
@@ -1442,6 +1442,13 @@ document.addEventListener('visibilitychange', ()=>{
 setInterval(()=>checkForUpdate(false), UPDATE_CHECK_MS);
 checkForUpdate(false);
 document.getElementById('versionDisplay').textContent = `Version ${APP_VERSION}`;
+
+// The emergency simulator exists only on the beta page
+if(IS_BETA){
+  const sim = document.createElement('script');
+  sim.src = 'simulator.js';
+  document.body.appendChild(sim);
+}
 </script>
 </body>
 </html>
